@@ -1,4 +1,3 @@
-
 <!doctype html>
 <html lang="es">
 <head>
@@ -264,6 +263,7 @@
     #payBox .pay-row b { font-size: 18px; }
     #payBox .pay-copy { border: 1px solid var(--ink); background: none; font: 10px var(--mono); text-transform: uppercase; padding: 8px 10px; cursor: pointer; }
     #payBox .whatsapp-button { margin-top: 8px; text-decoration: none; color: inherit; box-sizing: border-box; }
+    #payBox .whatsapp-button:hover { background: var(--ink); color: var(--paper); }
     #payBox .pay-secondary { background: none; border: 1px solid var(--ink); }
     .toast { position: fixed; z-index: 200; bottom: 20px; left: 50%; transform: translate(-50%, 20px); background: var(--ink); color: var(--paper); padding: 13px 18px; font: 10px var(--mono); text-transform: uppercase; letter-spacing: .05em; opacity: 0; pointer-events: none; transition: .25s; max-width: calc(100% - 30px); text-align: center; }
     .toast.show { opacity: 1; transform: translate(-50%, 0); }
@@ -1293,6 +1293,9 @@
 /* Contador de vendidos por sección + fotos siempre en formato vertical. */
 .sold-count { display: inline-block; vertical-align: top; margin-left: 14px; font: 15px/1 var(--mono); letter-spacing: .08em; color: var(--ink); white-space: nowrap; position: relative; top: .35em; }
 
+/* Pestaña Comprar: todos los textos chicos al tamaño de "vintage surfwear" (11px). */
+.checkout-panel .checkout-line, .checkout-panel .field > span, .checkout-panel .ship-choice legend, .checkout-panel .ship-option span, .checkout-panel .whatsapp-button, #payBox p, #payBox .pay-row small, #payBox .pay-copy { font-size: 11px !important; }
+
 /* Solo computadora: textos chicos un poco más grandes. */
 @media (min-width: 1024px) and (hover: hover) {
   .brand-name small { font-size: 11px !important; margin-top: 6px !important; }
@@ -1328,6 +1331,8 @@
   #productModal .product-spec strong { font-size: 15px !important; }
   #productModal button.product-stock-note { margin-top: 12px !important; padding: 15px 20px !important; font-size: 13px !important; }
 }
+.owner-sold { display: block; width: 100%; margin-top: 8px; padding: 10px 12px; background: transparent; border: 1px dashed var(--orange); color: var(--orange); font: 11px var(--mono); text-transform: uppercase; letter-spacing: .06em; cursor: pointer; }
+.owner-sold:disabled { opacity: .6; cursor: default; }
 </style>
 </head>
 <body>
@@ -1829,6 +1834,7 @@ const IMAGE_ASSETS = {"fillmore-logo":"data:image/png;base64,iVBORw0KGgoAAAANSUh
     ,{ id: 'drop02-oneill-sunset', name: 'Boardshort · O’Neill', price: 'Sin stock', available: false, drop: '02' }
     ,{ id: 'drop02-billabong-white', name: 'Boardshort · Billabong', price: 'Sin stock', available: false, drop: '02' }
   ];
+  const SOLD_IDS = /*SOLD_IDS_START*/[]/*SOLD_IDS_END*/;
   const PRODUCT_DETAILS = {
     'drop01-ripcurl-black-blue': { waist: '38 cm (ajustable hasta 34 cm)', length: '46 cm', leg: '26 cm', condition: '10/10', photos: ['p01-front','p01-detail','p01-back'] },
     'drop01-ripcurl-grey': { waist: '35 cm', length: '67 cm', leg: '25 cm', condition: '8.5/10', photos: ['p02-front','p02-back','p02-detail'] },
@@ -2135,6 +2141,10 @@ const IMAGE_ASSETS = {"fillmore-logo":"data:image/png;base64,iVBORw0KGgoAAAANSUh
     if (mpBtn) mpBtn.addEventListener('click', e => {
       e.preventDefault();
       const web = 'https://www.mercadopago.com.ar/';
+      if (!/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+        window.open(web, '_blank', 'noopener,noreferrer');
+        return;
+      }
       if (/Android/i.test(navigator.userAgent)) {
         window.location.href = 'intent://#Intent;scheme=mercadopago;package=com.mercadopago.wallet;S.browser_fallback_url=' + encodeURIComponent(web) + ';end';
         return;
@@ -2185,8 +2195,65 @@ const IMAGE_ASSETS = {"fillmore-logo":"data:image/png;base64,iVBORw0KGgoAAAANSUh
       $$('[data-sold-count="' + n + '"]').forEach(el => { el.textContent = el.dataset.fmt === 'arrow' ? txt + ' ↗' : txt; });
     });
   }
+  function applySold() {
+    SOLD_IDS.forEach(id => {
+      const p = PRODUCTS.find(x => x.id === id);
+      if (p) { p.available = false; p.price = 'Sin stock'; }
+      document.querySelectorAll('[data-product-card="' + id + '"]').forEach(card => {
+        const price = card.querySelector('.product-price'); if (price) price.remove();
+        const btn = card.querySelector('.add-button');
+        if (btn) {
+          btn.classList.remove('added'); btn.classList.add('out-of-stock'); btn.disabled = true;
+          btn.removeAttribute('data-add'); btn.removeAttribute('data-label'); btn.setAttribute('aria-label', 'Sin stock');
+          const sp = btn.querySelectorAll('span'); if (sp[0]) sp[0].textContent = 'SIN STOCK'; if (sp[1]) sp[1].textContent = '—';
+        }
+      });
+    });
+    bagIds = bagIds.filter(id => !SOLD_IDS.includes(id));
+  }
+  applySold();
   updateSoldCounts();
   updateBag();
+
+  // Solo para el dueño: botón para marcar una prenda como vendida (o volver a disponible).
+  (async () => {
+    try {
+      if (!window.claude || !claude.use) return;
+      const user = await claude.use('user');
+      const art = await claude.use('artifact');
+      if (!user || !art || !(await user.isOwner())) return;
+      async function toggleSold(id) {
+        const set = new Set(SOLD_IDS);
+        if (set.has(id)) set.delete(id); else set.add(id);
+        const res = await fetch(location.pathname + location.search, { cache: 'no-store' });
+        let html = await res.text();
+        const re = /\/\*SOLD_IDS_START\*\/[\s\S]*?\/\*SOLD_IDS_END\*\//;
+        if (!res.ok || !re.test(html)) throw new Error('source');
+        html = html.replace(re, () => '/*SOLD_IDS_START*/' + JSON.stringify([...set]) + '/*SOLD_IDS_END*/');
+        await art.publish(html);
+      }
+      document.querySelectorAll('[data-product-card]').forEach(card => {
+        const id = card.getAttribute('data-product-card');
+        const sold = SOLD_IDS.includes(id);
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'owner-sold';
+        const base = sold ? 'Volver a disponible' : 'Marcar como vendido';
+        b.textContent = base + ' (solo vos)';
+        let armed = false, timer;
+        b.addEventListener('click', async () => {
+          if (!armed) { armed = true; b.textContent = 'Tocá de nuevo para confirmar'; timer = setTimeout(() => { armed = false; b.textContent = base + ' (solo vos)'; }, 4000); return; }
+          clearTimeout(timer); b.disabled = true; b.textContent = 'Actualizando…';
+          try { await toggleSold(id); }
+          catch (err) {
+            if (err && err.code === 'conflict') return;
+            b.disabled = false; armed = false; b.textContent = base + ' (solo vos)';
+            toast('No pude actualizar desde la página. Avisale a Claude y lo hace él.');
+          }
+        });
+        card.appendChild(b);
+      });
+    } catch (_) {}
+  })();
   showPage(currentPageFromHash(), false);
 })();
 </script>
