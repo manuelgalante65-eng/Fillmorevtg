@@ -1333,6 +1333,13 @@
 }
 .owner-sold { display: block; width: 100%; margin-top: 8px; padding: 10px 12px; background: transparent; border: 1px dashed var(--orange); color: var(--orange); font: 11px var(--mono); text-transform: uppercase; letter-spacing: .06em; cursor: pointer; }
 .owner-sold:disabled { opacity: .6; cursor: default; }
+#adminGate { position: fixed; inset: 0; z-index: 300; display: grid; place-items: center; background: rgba(12,17,15,.78); padding: 18px; }
+#adminGate .admin-box { width: min(320px, 100%); background: var(--paper); color: var(--ink); padding: 22px; font-family: var(--mono); }
+#adminGate label { display: block; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; margin-bottom: 8px; }
+#adminGate input { width: 100%; box-sizing: border-box; padding: 12px; border: 1px solid var(--ink); background: transparent; color: var(--ink); font: 16px var(--mono); border-radius: 0; }
+#adminGate .admin-actions { display: flex; gap: 8px; margin-top: 14px; }
+#adminGate .admin-actions button { flex: 1; padding: 12px; border: 1px solid var(--ink); background: transparent; color: var(--ink); font: 11px var(--mono); text-transform: uppercase; cursor: pointer; }
+#adminGate .admin-actions #adminOk { background: var(--acid); }
 </style>
 </head>
 <body>
@@ -2215,13 +2222,15 @@ const IMAGE_ASSETS = {"fillmore-logo":"data:image/png;base64,iVBORw0KGgoAAAANSUh
   updateSoldCounts();
   updateBag();
 
-  // Solo para el dueño: botón para marcar una prenda como vendida (o volver a disponible).
-  (async () => {
+  // Modo admin: se activa tocando 7 veces el pie de página y pidiendo contraseña.
+  let adminOn = false;
+  async function enableAdmin() {
+    if (adminOn) return;
     try {
-      if (!window.claude || !claude.use) return;
-      const user = await claude.use('user');
+      if (!window.claude || !claude.use) { toast('El modo admin no está disponible acá'); return; }
       const art = await claude.use('artifact');
-      if (!user || !art || !(await user.isOwner())) return;
+      if (!art) { toast('El modo admin no está disponible acá'); return; }
+      adminOn = true;
       async function toggleSold(id) {
         const set = new Set(SOLD_IDS);
         if (set.has(id)) set.delete(id); else set.add(id);
@@ -2247,12 +2256,43 @@ const IMAGE_ASSETS = {"fillmore-logo":"data:image/png;base64,iVBORw0KGgoAAAANSUh
           catch (err) {
             if (err && err.code === 'conflict') return;
             b.disabled = false; armed = false; b.textContent = base + ' (solo vos)';
+            if (err && (err.code === 'not_writer' || err.code === 'not_granted')) { toast('Abrí la página con tu cuenta de Claude para poder marcar ventas.'); return; }
             toast('No pude actualizar desde la página. Avisale a Claude y lo hace él.');
           }
         });
         card.appendChild(b);
       });
     } catch (_) {}
+  }
+  try { if (sessionStorage.getItem('fm_admin') === '1') enableAdmin(); } catch (_) {}
+  function askAdminPassword() {
+    if (adminOn || document.getElementById('adminGate')) return;
+    const gate = document.createElement('div');
+    gate.id = 'adminGate';
+    gate.innerHTML = '<div class="admin-box"><label for="adminPass">Contraseña</label><input id="adminPass" type="password" inputmode="numeric" autocomplete="off"><div class="admin-actions"><button type="button" id="adminCancel">Cancelar</button><button type="button" id="adminOk">Entrar</button></div></div>';
+    document.body.appendChild(gate);
+    const input = gate.querySelector('#adminPass');
+    input.focus();
+    const close = () => gate.remove();
+    const submit = () => {
+      if (input.value === '6598') {
+        try { sessionStorage.setItem('fm_admin', '1'); } catch (_) {}
+        close(); enableAdmin(); toast('Modo admin activado');
+      } else { input.value = ''; toast('Contraseña incorrecta'); }
+    };
+    gate.querySelector('#adminOk').addEventListener('click', submit);
+    gate.querySelector('#adminCancel').addEventListener('click', close);
+    input.addEventListener('keydown', e => { if (e.key === 'Enter') submit(); if (e.key === 'Escape') close(); });
+  }
+  (function () {
+    const footer = document.querySelector('footer.contact-footer');
+    if (!footer) return;
+    let taps = 0, timer;
+    footer.addEventListener('click', () => {
+      taps++; clearTimeout(timer);
+      timer = setTimeout(() => { taps = 0; }, 1500);
+      if (taps >= 7) { taps = 0; askAdminPassword(); }
+    });
   })();
   showPage(currentPageFromHash(), false);
 })();
